@@ -15,18 +15,28 @@ function loadBundle() {
       return [typeof initial === 'function' ? initial() : initial, () => {}];
     },
     useEffect() {},
+    useRef(value) {
+      return { current: value };
+    },
   };
+  const localStorage = new Map();
   const window = {
     __ModuleLoader__: {
       load(value) {
         row = value;
       },
     },
+    localStorage: {
+      getItem: (key) => (localStorage.has(key) ? localStorage.get(key) : null),
+      setItem: (key, value) => localStorage.set(key, value),
+      removeItem: (key) => localStorage.delete(key),
+    },
     setInterval: () => 1,
     clearInterval: () => {},
   };
   const document = {
     querySelector: () => null,
+    querySelectorAll: () => [],
     createElement: () => ({ dataset: {}, textContent: '', style: {} }),
     head: { appendChild: () => {} },
   };
@@ -55,40 +65,64 @@ function loadBundle() {
 
 const module = loadBundle();
 
-// Model families from current and legacy model ids.
-assert.equal(module.familyFor('deepseek-flash'), 'flash');
-assert.equal(module.familyFor('DeepSeek-V4.1-Flash'), 'flash');
-assert.equal(module.familyFor('deepseek-v4-pro'), 'pro');
-assert.equal(module.familyFor('deepseek-chat'), 'flash');
-assert.equal(module.familyFor('deepseek-reasoner'), 'flash');
-assert.equal(module.familyFor('unknown-model'), undefined);
+// Wallet totals: usable recharge + bonus, one currency only.
+assert.deepEqual(JSON.parse(JSON.stringify(module.walletTotal({
+  status: 'ready',
+  value: [{ currency: 'CNY', balance: '10.00' }],
+  bonusWallets: [{ currency: 'CNY', balance: '2.50' }],
+}))), { amount: 12.5, currency: 'CNY' });
+assert.deepEqual(JSON.parse(JSON.stringify(module.walletTotal({
+  status: 'ready',
+  value: [{ currency: 'USD', balance: '1.00' }],
+  bonusWallets: [],
+}))), { amount: 1, currency: 'USD' });
+assert.equal(module.walletTotal({ status: 'ready', value: [], bonusWallets: [] }), null);
+assert.equal(module.walletTotal({ status: 'failed' }), null);
+assert.deepEqual(JSON.parse(JSON.stringify(module.walletTotal({
+  status: 'ready',
+  value: [{ currency: 'CNY', balance: '1.00' }, { currency: 'USD', balance: '1.00' }],
+  bonusWallets: [],
+}))), { amount: 1, currency: 'CNY' });
+assert.equal(module.walletTotal({
+  status: 'ready',
+  value: [{ currency: 'USD', balance: '1.00' }, { currency: 'EUR', balance: '1.00' }],
+  bonusWallets: [],
+}), null);
+assert.equal(module.walletTotal({
+  status: 'ready',
+  value: [{ currency: 'CNY', balance: 'not-a-number' }],
+  bonusWallets: [],
+}), null);
 
-// Official CNY rates: Flash off-peak 1 / 0.02 / 4, peak 2 / 0.04 / 8.
-const million = { uncachedInputTokens: 1_000_000, cacheReadTokens: 1_000_000, cacheWriteTokens: 0, outputTokens: 1_000_000 };
-assert.equal(module.costFor(million, 'flash', false), 5.02);
-assert.equal(module.costFor(million, 'flash', true), 10.04);
-assert.equal(module.costFor({ ...million, cacheWriteTokens: 1_000_000, cacheReadTokens: 0 }, 'flash', false), 6);
-assert.equal(module.costFor(million, 'pro', false), 18.15);
-assert.equal(module.costFor(million, 'unknown', false), null);
-assert.equal(module.costFor(undefined, 'flash', false), null);
-
-// Formatting keeps small amounts legible and avoids fake precision.
+// Formatting: positive spend uses ≈, a balance increase uses +.
 assert.equal(module.formatCost(0), '¥0');
 assert.equal(module.formatCost(0.000123), '¥0.000123');
 assert.equal(module.formatCost(0.0123), '¥0.0123');
 assert.equal(module.formatCost(12.344), '¥12.34');
+assert.equal(module.costText(0.0123), '≈¥0.0123');
+assert.equal(module.costText(-12.3), '+¥12.30');
 
-// Beijing peak: Mon 10:00 is peak, Mon 13:00 off-peak, Saturday off-peak.
-assert.equal(module.isPeakNow(new Date('2026-11-30T02:00:00Z')), true);
-assert.equal(module.isPeakNow(new Date('2026-11-30T05:00:00Z')), false);
-assert.equal(module.isPeakNow(new Date('2026-11-28T02:00:00Z')), false);
+// Latest completed turn from turn tails, not the current running turn.
+{
+  const host = {
+    querySelectorAll: () => [
+      { getAttribute: (name) => (name === 'data-turn-tail' ? '2' : null) },
+      { getAttribute: (name) => (name === 'data-turn-tail' ? '7' : null) },
+      { getAttribute: (name) => (name === 'data-turn-tail' ? 'bad' : null) },
+    ],
+  };
+  assert.equal(module.latestCompletedTurn(host), 7);
+  assert.equal(module.latestCompletedTurn(null), undefined);
+}
 
-// Billing total is all prompt buckets plus output.
-assert.equal(module.billedTokens(million), 3_000_000);
-assert.equal(module.billedTokens({ uncachedInputTokens: 1, cacheReadTokens: 2, cacheWriteTokens: 3, outputTokens: 4 }), 10);
-assert.equal(module.billedTokens(undefined), 0);
+// Per-turn stored cost renders in the turn tail.
+{
+  const state = module.stateFor('test-session');
+  assert.equal(Object.keys(state.costs).length, 0);
+  state.costs['3'] = { cost: 0.02, before: 10, after: 9.98 };
+}
 
-// Registration: one composer-dock pill after the host's usage pill.
+// Registration: hidden watcher in the dock, visible tail in the turn tail.
 {
   const registrations = [];
   const injections = [];
@@ -98,8 +132,13 @@ assert.equal(module.billedTokens(undefined), 0);
     },
     locale: {
       register() {},
-      bind() {
-        return (key) => key;
+      getSnapshot: () => ({ active: 'zh' }),
+      bind: () => (key) => key,
+    },
+    remote: {
+      account: {
+        getState: async () => ({ ok: true, value: { status: 'credential-stored' } }),
+        getBalance: async () => ({ ok: true, value: { status: 'ready', value: [], bonusWallets: [] } }),
       },
     },
     slots: {
@@ -113,34 +152,33 @@ assert.equal(module.billedTokens(undefined), 0);
     },
   };
   module.apply(ctx);
-  assert.deepEqual([...injections], ['conversation.composer.dock']);
-  assert.equal(registrations.length, 1);
-  assert.equal(registrations[0].options.name, 'conversation.composer.dock');
-  assert.equal(registrations[0].options.id, 'usage-cost');
+  assert.deepEqual([...injections], ['conversation.composer.dock', 'conversation.chat.turnTail']);
+  assert.equal(registrations.length, 2);
+  assert.equal(registrations[0].options.id, 'usage-cost-watcher');
   assert.equal(registrations[0].options.order, 2);
   assert.equal(registrations[0].options.locale, 'usageCost');
-  assert.deepEqual([...module.inject], ['slots', 'locale']);
+  assert.equal(registrations[1].options.id, 'usage-cost');
+  assert.equal(registrations[1].options.order, 20);
+  assert.deepEqual([...module.inject], ['slots', 'locale', 'remote', 'remote.account']);
 }
 
-// Render with a fake projection seat: Flash, off-peak values.
+// A stored cost for turn 3 renders as a turn-tail pill.
 {
   const registrations = [];
   module.apply({
     effect(fn) { fn(); },
-    locale: { register() {} },
+    locale: { register() {}, getSnapshot: () => ({ active: 'zh' }) },
+    remote: { account: { getState: async () => ({ ok: false }) } },
     slots: {
       inject(_name, register) { register(); },
       register(options, component) { registrations.push({ options, component }); },
     },
   });
-  const component = registrations[0].component;
-  const usage = { uncachedInputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 1_000_000 };
-  const rendered = component({
-    useProjection: (key) => (key === 'tokenUsage' ? usage : { lastUsed: { model: 'deepseek-flash' }, next: null }),
-    t: (key) => key,
-  });
-  assert.equal(rendered.props.className, 'dshUsageCost');
-  assert.equal(rendered.children[1].children[0], '≈¥5.00');
+  const component = registrations[1].component;
+  const rendered = component({ turn: 3, sessionId: 'test-session', t: (key) => key });
+  assert.equal(rendered.props.className, 'dshTurnCost');
+  assert.equal(rendered.children[1].children[0], '≈¥0.02');
+  assert.equal(rendered.props.title, 'estimate · before ¥10.00 → after ¥9.98\ndetail');
 }
 
 console.log('usage-cost bundle checks passed');
