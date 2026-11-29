@@ -1,0 +1,4 @@
+# Bundle patch used by the DSH plugin manager.
+- insert:
+    - id: usage-cost
+      name: 'dsh-usage-cost'
