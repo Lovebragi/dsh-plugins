@@ -8,9 +8,9 @@ window.__ModuleLoader__.load({
 
 		//#region dsh-usage-cost/TurnCost.module.css
 		const css = `\
-.dshTurnCost{display:inline-flex;align-items:center;gap:4px;align-self:flex-end;margin-bottom:-10px;box-sizing:border-box;max-width:100%;padding:1px 8px;border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-tertiary);font:inherit;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);font-variant-numeric:tabular-nums;line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px));white-space:nowrap}\
+.dshTurnCost{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;margin:0 0 -10px 6px;box-sizing:border-box;max-width:100%;padding:1px 7px;border-radius:var(--dsw-radius-sm);background:rgba(230,178,58,0.10);color:var(--dsw-alias-label-tertiary);font:inherit;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);font-variant-numeric:tabular-nums;line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px));white-space:nowrap}\
 .dshTurnCostLabel{color:var(--dsw-alias-label-tertiary)}\
-.dshTurnCostValue{color:var(--dsw-alias-label-secondary);font-weight:500}\
+.dshTurnCostValue{color:#e6b23a;font-weight:600}\
 @media (max-width:700px){.dshTurnCostLabel{display:none}}\
 `;
 		const tagId = "dsh-usage-cost/TurnCost.module.css";
@@ -194,7 +194,7 @@ window.__ModuleLoader__.load({
 		//#region dsh-usage-cost/locales.js
 		const NS = "usageCost";
 		const en = {
-			label: "Cost",
+			label: "Turn cost",
 			estimate: "Balance change for this turn",
 			before: "Before",
 			after: "After",
@@ -203,7 +203,7 @@ window.__ModuleLoader__.load({
 			detail: "This turn's account balance change; other concurrent sessions or account activity are included."
 		};
 		const zh = {
-			label: "费用",
+			label: "本轮费用",
 			estimate: "本轮余额变化",
 			before: "本轮前",
 			after: "本轮后",
@@ -310,7 +310,18 @@ window.__ModuleLoader__.load({
 		//#endregion
 
 		//#region dsh-usage-cost/TurnCost.js
-		/** One completed turn's balance difference, seated in its turn tail. */
+		/** Read the completed turn number from the turn-tail ancestor of an action. */
+		function turnFromTail(node) {
+			const tail = node !== null && typeof node.closest === "function" ? node.closest("[data-turn-tail]") : null;
+			const turn = Number(tail?.getAttribute("data-turn-tail"));
+			return Number.isSafeInteger(turn) && turn > 0 ? turn : undefined;
+		}
+
+		/**
+		 * One completed turn's balance difference, seated above the assistant
+		 * action row. The turn tail is always visible, unlike the hover-revealed
+		 * action icons, so the cost never depends on hovering the message.
+		 */
 		function TurnCost({ turn, sessionId, t }) {
 			const [version, setVersion] = react.useState(0);
 			react.useEffect(() => subscribe(() => setVersion((value) => value + 1)), []);
@@ -318,18 +329,15 @@ window.__ModuleLoader__.load({
 			const rootRef = react.useRef(null);
 			const [sid, setSid] = react.useState(sessionId);
 			react.useEffect(() => {
-				const host = rootRef.current !== null && typeof rootRef.current.closest === "function"
-					? rootRef.current.closest("[data-conversation-session]")
-					: null;
+				const root = rootRef.current;
+				const host = root !== null && typeof root.closest === "function" ? root.closest("[data-conversation-session]") : null;
 				const actual = host?.getAttribute("data-conversation-session");
-				if (typeof actual === "string" && actual !== "" && actual !== sid) setSid(actual);
-			}, [sid]);
+				if (typeof actual === "string" && actual !== "") setSid(actual);
+			}, []);
 			const turnNumber = typeof turn === "object" && turn !== null ? Number(turn.turn) : Number(turn);
 			const state = stateFor(sid);
 			const entry = state.costs[String(turnNumber)];
 			if (entry === undefined) {
-				// Keep a mount point so the host-session fallback can resolve after
-				// the first render, then re-render from the stored cost.
 				return react.createElement("span", { ref: rootRef, hidden: true, "data-dsh-usage-cost": "pending" });
 			}
 			const title = entry.before !== null && entry.after !== null
@@ -375,6 +383,7 @@ window.__ModuleLoader__.load({
 		exports.inject = inject;
 		exports.walletTotal = walletTotal;
 		exports.latestCompletedTurn = latestCompletedTurn;
+		exports.turnFromTail = turnFromTail;
 		exports.formatCost = formatCost;
 		exports.costText = costText;
 		exports.stateFor = stateFor;

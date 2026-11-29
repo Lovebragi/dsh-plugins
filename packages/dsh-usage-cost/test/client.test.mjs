@@ -124,7 +124,18 @@ assert.equal(module.costText(-12.3), '+¥12.30');
   state.costs['3'] = { cost: 0.02, before: 10, after: 9.98 };
 }
 
-// Registration: hidden watcher in the dock, visible tail in the turn tail.
+// The action-row node finds its completed turn from the turn-tail ancestor.
+{
+  const node = {
+    closest: (selector) => (selector === '[data-turn-tail]'
+      ? { getAttribute: (name) => (name === 'data-turn-tail' ? '12' : null) }
+      : null),
+  };
+  assert.equal(module.turnFromTail(node), 12);
+  assert.equal(module.turnFromTail({ closest: () => null }), undefined);
+}
+
+// Registration: hidden watcher in the dock, visible cost in the action row.
 {
   const registrations = [];
   const injections = [];
@@ -159,12 +170,13 @@ assert.equal(module.costText(-12.3), '+¥12.30');
   assert.equal(registrations[0].options.id, 'usage-cost-watcher');
   assert.equal(registrations[0].options.order, 2);
   assert.equal(registrations[0].options.locale, 'usageCost');
+  assert.equal(registrations[1].options.name, 'conversation.chat.turnTail');
   assert.equal(registrations[1].options.id, 'usage-cost');
   assert.equal(registrations[1].options.order, 20);
   assert.deepEqual([...module.inject], ['slots', 'locale', 'remote', 'remote.account']);
 }
 
-// A stored cost for turn 3 renders as a turn-tail pill.
+// A stored turn cost renders above the action row.
 {
   const registrations = [];
   module.apply({
@@ -177,15 +189,11 @@ assert.equal(module.costText(-12.3), '+¥12.30');
     },
   });
   const component = registrations[1].component;
-  const rendered = component({ turn: 3, sessionId: 'test-session', t: (key) => key });
+  module.stateFor('test-session').costs['3'] = { cost: 0.02, before: 10, after: 9.98 };
+  const rendered = component({ turn: { turn: 3 }, sessionId: 'test-session', t: (key) => key });
   assert.equal(rendered.props.className, 'dshTurnCost');
   assert.equal(rendered.children[1].children[0], '≈¥0.02');
   assert.equal(rendered.props.title, 'estimate · before ¥10.00 → after ¥9.98\ndetail');
-
-  // Some turn-tail owners pass a TurnLocation object; read its numeric turn.
-  module.stateFor('fallback-session').costs['4'] = { cost: 0.5, before: 10, after: 9.5 };
-  const fallback = component({ turn: { turn: 4 }, sessionId: 'fallback-session', t: (key) => key });
-  assert.equal(fallback.children[1].children[0], '≈¥0.5');
 }
 
 console.log('usage-cost bundle checks passed');
