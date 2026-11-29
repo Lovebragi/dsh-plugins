@@ -34,9 +34,10 @@ function loadBundle() {
     setInterval: () => 1,
     clearInterval: () => {},
   };
+  const hosts = [];
   const document = {
     querySelector: () => null,
-    querySelectorAll: () => [],
+    querySelectorAll: () => hosts,
     createElement: () => ({ dataset: {}, textContent: '', style: {} }),
     head: { appendChild: () => {} },
   };
@@ -57,13 +58,14 @@ function loadBundle() {
   });
   runInContext(source, context, { filename: 'lib/client.js' });
   assert.equal(row.id, 'dsh-usage-cost', 'bundle registers the package id');
-  return row.factory((specifier) => {
+  const loaded = row.factory((specifier) => {
     if (specifier === 'react') return React;
     throw new Error(`unexpected require: ${specifier}`);
   });
+  return { module: loaded, hosts };
 }
 
-const module = loadBundle();
+const { module, hosts } = loadBundle();
 
 // Wallet totals: usable recharge + bonus, one currency only.
 assert.deepEqual(JSON.parse(JSON.stringify(module.walletTotal({
@@ -179,6 +181,11 @@ assert.equal(module.costText(-12.3), '+¥12.30');
   assert.equal(rendered.props.className, 'dshTurnCost');
   assert.equal(rendered.children[1].children[0], '≈¥0.02');
   assert.equal(rendered.props.title, 'estimate · before ¥10.00 → after ¥9.98\ndetail');
+
+  // Some turn-tail owners pass a TurnLocation object; read its numeric turn.
+  module.stateFor('fallback-session').costs['4'] = { cost: 0.5, before: 10, after: 9.5 };
+  const fallback = component({ turn: { turn: 4 }, sessionId: 'fallback-session', t: (key) => key });
+  assert.equal(fallback.children[1].children[0], '≈¥0.5');
 }
 
 console.log('usage-cost bundle checks passed');

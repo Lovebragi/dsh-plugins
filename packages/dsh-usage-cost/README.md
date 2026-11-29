@@ -21,7 +21,7 @@
 ## 安装
 
 ```text
-file:<下载目录>\dsh-usage-cost-0.2.0.tgz
+file:<下载目录>\dsh-usage-cost-0.2.1.tgz
 ```
 
 或：

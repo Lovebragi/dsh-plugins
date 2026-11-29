@@ -226,6 +226,7 @@ window.__ModuleLoader__.load({
 				let disposed = false;
 				let busy = false;
 				let timer = 0;
+				let pending = null;
 				const hostNow = () => {
 					const mount = rootRef.current;
 					const closest = mount !== null && typeof mount.closest === "function" ? mount.closest("[data-conversation-session]") : null;
@@ -238,6 +239,7 @@ window.__ModuleLoader__.load({
 					const current = await readBalance(remote, locale);
 					busy = false;
 					if (disposed) return;
+					pending = null;
 					const state = stateFor(sessionId);
 					const latest = latestCompletedTurn(hostNow());
 					updateState(sessionId, {
@@ -254,28 +256,45 @@ window.__ModuleLoader__.load({
 					const latest = latestCompletedTurn(host);
 					if (latest === undefined) return;
 					const state = stateFor(sessionId);
-					if (latest <= state.lastTurn) return;
-					if (state.balance === null) {
-						// No baseline yet: establish one instead of inventing a cost.
-						await initialize();
-						return;
+					if (pending === null && latest > state.lastTurn) {
+						if (state.balance === null) {
+							// No baseline yet: establish one instead of inventing a cost.
+							await initialize();
+							return;
+						}
+						pending = { turn: latest, before: state.balance, attempts: 0, retryAt: 0 };
 					}
+					if (pending === null) return;
+					if (latest > pending.turn) pending.turn = latest;
+					if (Date.now() < pending.retryAt) return;
 					busy = true;
 					const current = await readBalance(remote, locale);
 					busy = false;
-					if (disposed || current === null) return;
+					if (disposed) return;
+					if (current === null) {
+						pending.attempts += 1;
+						pending.retryAt = Date.now() + 2_000 * pending.attempts;
+						if (pending.attempts > 6) pending = null;
+						return;
+					}
 					const after = stateFor(sessionId);
-					if (latest <= after.lastTurn) return;
-					const cost = after.balance - current.amount;
+					const cost = pending.before - current.amount;
+					if (Math.abs(cost) < 1e-9 && pending.attempts < 6) {
+						// Platform billing can lag turn end by a few seconds.
+						pending.attempts += 1;
+						pending.retryAt = Date.now() + 2_000 * pending.attempts;
+						return;
+					}
 					updateState(sessionId, {
 						balance: current.amount,
 						currency: current.currency,
-						lastTurn: latest,
+						lastTurn: pending.turn,
 						costs: {
 							...after.costs,
-							[String(latest)]: { cost, before: after.balance, after: current.amount }
+							[String(pending.turn)]: { cost, before: pending.before, after: current.amount }
 						}
 					});
+					pending = null;
 				};
 
 				void initialize();
@@ -296,15 +315,30 @@ window.__ModuleLoader__.load({
 			const [version, setVersion] = react.useState(0);
 			react.useEffect(() => subscribe(() => setVersion((value) => value + 1)), []);
 			void version;
-			const state = stateFor(sessionId);
-			const entry = state.costs[String(turn)];
-			if (entry === undefined) return null;
+			const rootRef = react.useRef(null);
+			const [sid, setSid] = react.useState(sessionId);
+			react.useEffect(() => {
+				const host = rootRef.current !== null && typeof rootRef.current.closest === "function"
+					? rootRef.current.closest("[data-conversation-session]")
+					: null;
+				const actual = host?.getAttribute("data-conversation-session");
+				if (typeof actual === "string" && actual !== "" && actual !== sid) setSid(actual);
+			}, [sid]);
+			const turnNumber = typeof turn === "object" && turn !== null ? Number(turn.turn) : Number(turn);
+			const state = stateFor(sid);
+			const entry = state.costs[String(turnNumber)];
+			if (entry === undefined) {
+				// Keep a mount point so the host-session fallback can resolve after
+				// the first render, then re-render from the stored cost.
+				return react.createElement("span", { ref: rootRef, hidden: true, "data-dsh-usage-cost": "pending" });
+			}
 			const title = entry.before !== null && entry.after !== null
 				? `${t("estimate")} · ${t("before")} ${formatCost(entry.before)} → ${t("after")} ${formatCost(entry.after)}\n${entry.cost < 0 ? `${t("up")}\n` : ""}${t("detail")}`
 				: `${t("estimate")}\n${t("detail")}`;
 			return react.createElement("span", {
+				ref: rootRef,
 				className: "dshTurnCost",
-				"data-dsh-usage-cost": `turn-${turn}`,
+				"data-dsh-usage-cost": `turn-${turnNumber}`,
 				title
 			}, react.createElement("span", { className: "dshTurnCostLabel" }, t("label")),
 				react.createElement("span", { className: "dshTurnCostValue" }, costText(entry.cost)));
